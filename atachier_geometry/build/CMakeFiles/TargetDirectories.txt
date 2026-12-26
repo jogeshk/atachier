@@ -1,0 +1,3 @@
+C:/Users/kumar/atachier/atachier_geometry/build/CMakeFiles/atachier_geometry.dir
+C:/Users/kumar/atachier/atachier_geometry/build/CMakeFiles/edit_cache.dir
+C:/Users/kumar/atachier/atachier_geometry/build/CMakeFiles/rebuild_cache.dir

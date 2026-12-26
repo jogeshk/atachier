@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import ctypes
+from array import array
+from pathlib import Path
+
+
+_DLL_NAME = "libatachier_geometry.dll"
+
+
+def _find_library() -> Path:
+    candidates = [
+        Path(__file__).resolve().parents[3]
+        / "atachier_geometry"
+        / "build"
+        / "Release"
+        / _DLL_NAME,
+        Path(__file__).resolve().parents[3]
+        / "atachier_geometry"
+        / "build"
+        / _DLL_NAME,
+    ]
+
+    for path in candidates:
+        if path.exists():
+            return path
+
+    raise FileNotFoundError(
+        "Atachier C++ geometry backend was not built."
+    )
+
+
+def _load_library() -> ctypes.CDLL:
+    library = ctypes.CDLL(str(_find_library()))
+
+
+    # Runtime SIMD detection
+    library.atachier_has_avx2.argtypes = []
+    library.atachier_has_avx2.restype = ctypes.c_bool
+
+    # Scalar API
+    library.atachier_intersection_area.argtypes = [
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+    ]
+    library.atachier_intersection_area.restype = ctypes.c_double
+
+    library.atachier_overlaps.argtypes = [
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+    ]
+    library.atachier_overlaps.restype = ctypes.c_bool
+
+    library.atachier_contains.argtypes = [
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+    ]
+    library.atachier_contains.restype = ctypes.c_bool
+
+    library.atachier_distance.argtypes = [
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+    ]
+    library.atachier_distance.restype = ctypes.c_double
+
+    # AVX2 SoA API
+    double_ptr = ctypes.POINTER(ctypes.c_double)
+
+    library.atachier_batch_intersection_area_avx2_soa.argtypes = [
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        ctypes.c_size_t,
+    ]
+    library.atachier_batch_intersection_area_avx2_soa.restype = None
+
+    library.atachier_batch_distance_avx2_soa.argtypes = [
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        double_ptr,
+        ctypes.c_size_t,
+    ]
+    library.atachier_batch_distance_avx2_soa.restype = None
+
+    return library
+
+
+_lib = _load_library()
+
+
+def has_avx2() -> bool:
+    """Whether the loaded native backend can safely execute its AVX2 path."""
+    return bool(_lib.atachier_has_avx2())
+
+
+def _pack_boxes_soa(boxes):
+    xs = array("d")
+    ys = array("d")
+    widths = array("d")
+    heights = array("d")
+
+    for box in boxes:
+        xs.append(box.x)
+        ys.append(box.y)
+        widths.append(box.width)
+        heights.append(box.height)
+
+    return xs, ys, widths, heights
+
+
+def _native_ptr(values):
+    return (
+        ctypes.c_double * len(values)
+    ).from_buffer(values)
+
+
+def intersection_area_soa(boxes_a, boxes_b):
+    if len(boxes_a) != len(boxes_b):
+        raise ValueError(
+            "boxes_a and boxes_b must have equal length"
+        )
+
+    count = len(boxes_a)
+
+    if count == 0:
+        return array("d")
+
+    ax, ay, aw, ah = _pack_boxes_soa(boxes_a)
+    bx, by, bw, bh = _pack_boxes_soa(boxes_b)
+
+    output = array("d", [0.0]) * count
+
+    _lib.atachier_batch_intersection_area_avx2_soa(
+        _native_ptr(ax),
+        _native_ptr(ay),
+        _native_ptr(aw),
+        _native_ptr(ah),
+        _native_ptr(bx),
+        _native_ptr(by),
+        _native_ptr(bw),
+        _native_ptr(bh),
+        _native_ptr(output),
+        count,
+    )
+
+    return output
+
+
+def distance_soa(boxes_a, boxes_b):
+    if len(boxes_a) != len(boxes_b):
+        raise ValueError(
+            "boxes_a and boxes_b must have equal length"
+        )
+
+    count = len(boxes_a)
+
+    if count == 0:
+        return array("d")
+
+    ax, ay, aw, ah = _pack_boxes_soa(boxes_a)
+    bx, by, bw, bh = _pack_boxes_soa(boxes_b)
+
+    output = array("d", [0.0]) * count
+
+    _lib.atachier_batch_distance_avx2_soa(
+        _native_ptr(ax),
+        _native_ptr(ay),
+        _native_ptr(aw),
+        _native_ptr(ah),
+        _native_ptr(bx),
+        _native_ptr(by),
+        _native_ptr(bw),
+        _native_ptr(bh),
+        _native_ptr(output),
+        count,
+    )
+
+    return output
+
+
+def batch_intersection_area_packed(boxes_a, boxes_b):
+    return intersection_area_soa(boxes_a, boxes_b)
+
+
+def batch_distance_packed(boxes_a, boxes_b):
+    return distance_soa(boxes_a, boxes_b)
+
+
+def intersection_area(a, b) -> float:
+    return float(
+        _lib.atachier_intersection_area(
+            a.x,
+            a.y,
+            a.width,
+            a.height,
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+        )
+    )
+
+
+def overlaps(a, b) -> bool:
+    return bool(
+        _lib.atachier_overlaps(
+            a.x,
+            a.y,
+            a.width,
+            a.height,
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+        )
+    )
+
+
+def contains(outer, inner) -> bool:
+    return bool(
+        _lib.atachier_contains(
+            outer.x,
+            outer.y,
+            outer.width,
+            outer.height,
+            inner.x,
+            inner.y,
+            inner.width,
+            inner.height,
+        )
+    )
+
+
+def distance(a, b) -> float:
+    return float(
+        _lib.atachier_distance(
+            a.x,
+            a.y,
+            a.width,
+            a.height,
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+        )
+    )
